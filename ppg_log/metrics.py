@@ -247,12 +247,18 @@ def _segment_flights(
     """
     elapsed_time = flight_data["elapsed_time"]
 
-    # Find the trim index
-    trim_idx = (elapsed_time >= start_trim).idxmax()
+    # idxmax() would select the first sample if none reach the trim boundary.
+    keep = elapsed_time >= start_trim
+    if not keep.any():
+        return [], []
+    trim_idx = keep.idxmax()
 
     # Find consecutive runs of inflight modes & group by start & end indices of each run
     # AKA find takeoffs & landings
     diffs = np.abs(np.diff(flight_data["flight_mode"].iloc[trim_idx:]))
+    if diffs.size == 0:
+        # A single remaining sample cannot form a takeoff/landing pair.
+        return [], []
     diffs[0] = 0
     # Offset by the trim index since numpy's indices will be relative to the slice
     flights = np.flatnonzero(diffs == 1) + trim_idx
