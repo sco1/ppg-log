@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import datetime as dt
+import os
 import typing as t
 import xml.etree.ElementTree as ETree
 from collections import defaultdict
 from pathlib import Path
 
 import pandas as pd
+from pyflysight.flysight_proc import parse_v2_track_data
 
 N_HEADER_LINES = 2
 
@@ -31,17 +33,63 @@ def _calc_derived_vals(flight_log: pd.DataFrame, skip_gs: bool = False) -> pd.Da
     return flight_log
 
 
+def log_date_time(filepath: Path) -> tuple[str, str]:
+    """Return the date and time from a V1 filename or a V2 session directory."""
+    # Preserve the session folders even when running from inside one of them.
+    filepath = Path(os.path.abspath(filepath))
+    if filepath.name.upper() == "TRACK.CSV":
+        return filepath.parent.parent.name, filepath.parent.name
+    return filepath.parent.stem, filepath.stem
+
+
+def _empty_v2_track(path: Path) -> bool:
+    """Check for an empty data section without loading the full track."""
+    if path.stat().st_size == 0:
+        return True
+
+    with path.open("rb") as stream:
+        for line in stream:
+            if line.startswith(b"$DATA"):
+                return not any(row.strip() for row in stream)
+
+    # Let pyflysight report a missing data marker.
+    return False
+
+
+def iter_log_files(top_dir: Path, pattern: str, *, verbose: bool = False) -> t.Iterator[Path]:
+    """Exclude FlySight V2 companion streams, empty tracks and exports from batch input."""
+    for path in top_dir.glob(pattern):
+        if path.name.upper() in {"EVENT.CSV", "SENSOR.CSV"}:
+            continue
+        # pyflysight also writes a processed TRACK.CSV alongside device_info.json.
+        if path.suffix.upper() == ".CSV" and (path.parent / "device_info.json").is_file():
+            continue
+        if not path.is_file():
+            continue
+        if path.name.upper() == "TRACK.CSV" and _empty_v2_track(path):
+            if verbose:
+                print(f"Skipping empty track: {path}")
+            continue
+        yield path
+
+
 def load_flysight(filepath: Path, n_header_lines: int = N_HEADER_LINES) -> pd.DataFrame:
     """
     Parse the provided FlySight log into a `DataFrame`.
 
-    FlySight logs are assumed to contain 2 header rows, one for labels and the other for units. By
+    V2 TRACK.CSV files are parsed by pyflysight, including the two derived columns below.
+    V1 logs are assumed to contain 2 header rows, one for labels and the other for units. By
     default, the units row is discarded.
 
     The following derived columns are added to the output `DataFrame`:
         * `elapsed_time`
         * `groundspeed` (m/s)
     """
+    if filepath.name.upper() == "TRACK.CSV":
+        track, _ = parse_v2_track_data(filepath)
+        # Converting via Python columns keeps PyArrow optional.
+        return pd.DataFrame(track.to_dict(as_series=False))
+
     flight_log = pd.read_csv(filepath, header=0, skiprows=range(1, n_header_lines))
     flight_log = _calc_derived_vals(flight_log)
 
@@ -54,9 +102,8 @@ def batch_load_flysight(
     """
     Batch parse a directory of FlySight logs into a dictionary of `DataFrame`s.
 
-    Because the FlySight hardware groups logs by date & the log CSV name does not contain date
-    information, the date is inferred from the log's parent directory name & the output dictionary
-    is of the form `{log date: {log_time: DataFrame}}`.
+    The result is keyed by date, then time. V1 logs use YY-MM-DD/HH-MM-SS.CSV, while V2
+    sessions use YY-MM-DD/HH-MM-SS/TRACK.CSV alongside a separate SENSOR.CSV.
 
     Log file discovery is not recursive by default, the `pattern` kwarg can be adjusted to support
     a recursive glob.
@@ -65,10 +112,9 @@ def batch_load_flysight(
     may or may not be case-sensitive.
     """
     parsed_logs: dict[str, dict[str, pd.DataFrame]] = defaultdict(dict)
-    for log_file in top_dir.glob(pattern):
-        # Log files are grouped by date, need to retain this since it's not in the CSV filename
-        log_date = log_file.parent.stem
-        parsed_logs[log_date][log_file.stem] = load_flysight(log_file)
+    for log_file in iter_log_files(top_dir, pattern):
+        log_date, log_time = log_date_time(log_file)
+        parsed_logs[log_date][log_time] = load_flysight(log_file)
 
     return parsed_logs
 
@@ -137,8 +183,7 @@ def logpath2datetime(log_filepath: Path) -> dt.datetime:
     """
     Generate a `datetime` instance from the provided FlySight log filepath.
 
-    It is assumed that the log file is named `HH-MM-SS.CSV` and contained in a parent directory
-    named `YY-mm-dd`.
+    Accept both the V1 file layout and the V2 session directory layout.
     """
-    datestr = f"{log_filepath.parent.stem}_{log_filepath.stem}"
+    datestr = "_".join(log_date_time(log_filepath))
     return dt.datetime.strptime(datestr, r"%y-%m-%d_%H-%M-%S")

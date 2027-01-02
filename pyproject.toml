@@ -29,6 +29,7 @@ dependencies = [
     "pandas~=3.0",
     "peewee~=4.0",
     "plotly~=7.1",
+    "pyflysight~=0.10.0",
     "python-dotenv~=1.0",
     "tkdlg~=1.0",
     "typer~=0.24",

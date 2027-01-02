@@ -405,14 +405,12 @@ def process_log(
     NOTE: Processing pipeline selection between Flysight vs. Gaggle is done via case-insensitive
     extension matching: `*.CSV` for Flysight and `*.GPX` for Gaggle.
     """
-    # Log files are grouped by date, need to retain this since it's not in the CSV filename
-    log_date = log_file.parent.stem
-
     match log_file.suffix.upper():
         case ".CSV":
-            log_time = log_file.stem
+            log_date, log_time = parser.log_date_time(log_file)
             flight_data = parser.load_flysight(log_file)
         case ".GPX":
+            log_date = log_file.parent.stem
             flight_data, log_datetime = parser.load_gaggle(log_file)
             log_time = log_datetime.strftime(r"%H-%M-%S")
         case _:
@@ -458,7 +456,7 @@ def batch_process(
     matches may or may not be case-sensitive.
     """
     # Listify flight logs to get a total count
-    log_files = list(top_dir.glob(log_pattern))
+    log_files = list(parser.iter_log_files(top_dir, log_pattern, verbose=verbose))
     if verbose:
         print(f"Found {len(log_files)} log files to process.")
 

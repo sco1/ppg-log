@@ -1,6 +1,10 @@
 # Changelog
 Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (`<major>`.`<minor>`.`<patch>`)
 
+## [Unreleased]
+### Added
+* #30 Process FlySight V2 tracks in single and batch mode
+
 ## [v0.2.0]
 ### Added
 * #3 Add CLI for flight log processing pipelines
