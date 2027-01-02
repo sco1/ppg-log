@@ -247,8 +247,11 @@ def _segment_flights(
     """
     elapsed_time = flight_data["elapsed_time"]
 
-    # Find the trim index
-    trim_idx = (elapsed_time >= start_trim).idxmax()
+    # idxmax() would select the first sample if none reach the trim boundary.
+    keep = elapsed_time >= start_trim
+    if not keep.any():
+        return [], []
+    trim_idx = keep.idxmax()
 
     # Find consecutive runs of inflight modes & group by start & end indices of each run
     # AKA find takeoffs & landings
