@@ -42,16 +42,35 @@ def log_date_time(filepath: Path) -> tuple[str, str]:
     return filepath.parent.stem, filepath.stem
 
 
-def iter_log_files(top_dir: Path, pattern: str) -> t.Iterator[Path]:
-    """Exclude FlySight V2 companion streams and pyflysight exports from batch input."""
+def _empty_v2_track(path: Path) -> bool:
+    """Check for an empty data section without loading the full track."""
+    if path.stat().st_size == 0:
+        return True
+
+    with path.open("rb") as stream:
+        for line in stream:
+            if line.startswith(b"$DATA"):
+                return not any(row.strip() for row in stream)
+
+    # Let pyflysight report a missing data marker.
+    return False
+
+
+def iter_log_files(top_dir: Path, pattern: str, *, verbose: bool = False) -> t.Iterator[Path]:
+    """Exclude FlySight V2 companion streams, empty tracks and exports from batch input."""
     for path in top_dir.glob(pattern):
         if path.name.upper() in {"EVENT.CSV", "SENSOR.CSV"}:
             continue
         # pyflysight also writes a processed TRACK.CSV alongside device_info.json.
         if path.suffix.upper() == ".CSV" and (path.parent / "device_info.json").is_file():
             continue
-        if path.is_file():
-            yield path
+        if not path.is_file():
+            continue
+        if path.name.upper() == "TRACK.CSV" and _empty_v2_track(path):
+            if verbose:
+                print(f"Skipping empty track: {path}")
+            continue
+        yield path
 
 
 def load_flysight(filepath: Path, n_header_lines: int = N_HEADER_LINES) -> pd.DataFrame:

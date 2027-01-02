@@ -118,6 +118,47 @@ def test_v2_relative_paths_preserve_session_dates(
     assert parser.logpath2datetime(Path("TRACK.CSV")) == dt.datetime(2024, 4, 20, 4, 20)
 
 
+@pytest.mark.parametrize("empty", ["", "$DATA\n", "$DATA\n\n"])
+def test_v2_batch_skips_empty_tracks(
+    v2_day: Path, empty: str, capsys: pytest.CaptureFixture
+) -> None:
+    track = v2_day / "04-20-00" / "TRACK.CSV"
+    header = track.read_text().split("$DATA")[0]
+    track.write_text(header + empty if empty else "")
+
+    logs = parser.batch_load_flysight(v2_day, pattern="**/*.CSV")
+    assert set(logs["24-04-20"]) == {"10-10-00"}
+    flights = metrics.batch_process(v2_day, log_pattern="*/TRACK.CSV")
+    assert [log.log_datetime for log in flights] == [dt.datetime(2024, 4, 20, 10, 10)]
+    assert f"Skipping empty track: {track}" in capsys.readouterr().out
+
+    track.write_text("")
+    (v2_day / "10-10-00" / "TRACK.CSV").write_text("")
+    assert metrics.batch_process(v2_day, log_pattern="**/*.CSV", verbose=False) == []
+    assert capsys.readouterr().out == ""
+
+
+def test_v2_batch_keeps_malformed_tracks_for_validation(v2_day: Path) -> None:
+    track = v2_day / "04-20-00" / "TRACK.CSV"
+    track.write_text("invalid header\n")
+    assert track in parser.iter_log_files(v2_day, "**/*.CSV")
+    track.write_text("$DATA\ninvalid sample\n")
+    assert track in parser.iter_log_files(v2_day, "**/*.CSV")
+
+
+def test_gpx_keeps_directory_date_and_metadata_time(tmp_path: Path) -> None:
+    day = tmp_path / "24-04-20"
+    day.mkdir()
+    log = day / "local.GPX"
+    log.write_text(
+        "<gpx><metadata><time>2024-04-20T10:10:00Z</time></metadata><trk><trkseg>"
+        '<trkpt lat="1" lon="2"><time>2024-04-20T10:10:00Z</time><ele>100</ele>'
+        "<extensions><speed>0</speed></extensions></trkpt></trkseg></trk></gpx>"
+    )
+    flight = metrics.process_log(log, classify_segments=False)
+    assert flight.log_datetime == dt.datetime(2024, 4, 20, 10, 10)
+
+
 def test_batch_log_parse() -> None:
     sample_log_pattern = "21*.CSV"  # Limit to a subset of the sample data
     flight_logs = parser.batch_load_flysight(SAMPLE_DATA_DIR, pattern=sample_log_pattern)

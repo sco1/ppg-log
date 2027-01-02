@@ -456,7 +456,7 @@ def batch_process(
     matches may or may not be case-sensitive.
     """
     # Listify flight logs to get a total count
-    log_files = list(parser.iter_log_files(top_dir, log_pattern))
+    log_files = list(parser.iter_log_files(top_dir, log_pattern, verbose=verbose))
     if verbose:
         print(f"Found {len(log_files)} log files to process.")
 
